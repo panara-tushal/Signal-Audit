@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { chromium, type Browser, type Page, type Request as PlaywrightRequest } from "playwright";
+import type { Browser, Page, Request as PlaywrightRequest } from "playwright";
 import { randomUUID } from "node:crypto";
 import {
     buildAuditResponsePayload,
@@ -111,6 +111,16 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
     try {
+        if (process.env.VERCEL === "1" || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME)) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: "Manual test opens a live desktop browser window and is only supported when running locally (npm run dev). Use Run audit on Vercel.",
+                },
+                { status: 400 }
+            );
+        }
+
         const body = await request.json();
         const action = String(body.action || "start");
 
@@ -147,6 +157,7 @@ export async function POST(request: NextRequest) {
                 );
             }
 
+            const { chromium } = await import("playwright");
             const browser = await chromium.launch({
                 headless: false,
                 args: ["--start-maximized"],

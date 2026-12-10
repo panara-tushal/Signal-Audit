@@ -1,10 +1,26 @@
 
 import { NextRequest, NextResponse } from "next/server";
-import { chromium, type Request as PlaywrightRequest } from "playwright";
+import type { Browser, Request as PlaywrightRequest } from "playwright";
 import { isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
+
+async function launchHeadlessBrowser(): Promise<Browser> {
+    if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+        const sparticuz = (await import("@sparticuz/chromium")).default;
+        const { chromium } = await import("playwright-core");
+        return (await chromium.launch({
+            args: sparticuz.args,
+            executablePath: await sparticuz.executablePath(),
+            headless: true,
+        })) as unknown as Browser;
+    }
+
+    const { chromium } = await import("playwright");
+    return chromium.launch({ headless: true });
+}
 
 type RequestRecord = {
     url: string;
@@ -604,7 +620,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        browser = await chromium.launch({ headless: true });
+        browser = await launchHeadlessBrowser();
 
         const page = await browser.newPage({
             userAgent:

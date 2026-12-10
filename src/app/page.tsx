@@ -602,6 +602,20 @@ export default function Home() {
     }
   }
 
+  async function safeParseJsonResponse(response: Response): Promise<JsonObject> {
+    const rawText = await response.text();
+    if (!rawText.trim()) {
+      throw new Error(`Server returned an empty response (HTTP ${response.status}).`);
+    }
+    try {
+      return objectValue(JSON.parse(rawText));
+    } catch {
+      throw new Error(
+        `Server returned an unexpected response (HTTP ${response.status}). Check server logs or try again.`,
+      );
+    }
+  }
+
   async function runAudit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -618,7 +632,7 @@ export default function Home() {
         body: JSON.stringify({ url: normalizedUrl }),
       });
 
-      const result = objectValue(await response.json());
+      const result = await safeParseJsonResponse(response);
       if (!response.ok || result.success === false) {
         throw new Error(String(result.error || `Audit failed (${response.status})`));
       }
@@ -650,7 +664,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "start", url: normalizedUrl }),
       });
-      const result = objectValue(await response.json());
+      const result = await safeParseJsonResponse(response);
       if (!response.ok || result.success === false || !result.sessionId) {
         throw new Error(String(result.error || `Unable to start manual session (${response.status})`));
       }
@@ -683,7 +697,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "finish", sessionId: manualSessionId }),
       });
-      const result = objectValue(await response.json());
+      const result = await safeParseJsonResponse(response);
       if (!response.ok || result.success === false) {
         throw new Error(String(result.error || `Unable to finish manual session (${response.status})`));
       }
