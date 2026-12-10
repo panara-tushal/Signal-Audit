@@ -627,21 +627,46 @@ export async function POST(request: NextRequest) {
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         });
 
+        const auditStartedAt = Date.now();
+        const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+        const hasBudget = (reserveMs = 12000) =>
+            !isServerless || Date.now() - auditStartedAt < 48000 - reserveMs;
+
         const networkRequests: RequestRecord[] = [];
         const requestMap = new Map<PlaywrightRequest, RequestRecord>();
         const consoleErrors: string[] = [];
+        const hostnameCache = new Map<string, boolean>();
 
-        // Block requests to local/private addresses, including redirects.
+        // Block requests to local/private addresses and skip heavy non-tracking media/images/fonts.
         await page.route("**/*", async (route) => {
             try {
-                const requestUrl = new URL(route.request().url());
+                const req = route.request();
+                const reqUrl = req.url();
+                const requestUrl = new URL(reqUrl);
 
                 if (!["http:", "https:"].includes(requestUrl.protocol)) {
                     await route.continue();
                     return;
                 }
 
-                const allowed = await isPublicHostname(requestUrl.hostname);
+                const resourceType = req.resourceType();
+                const isTrackingUrl =
+                    /facebook\.com|google-analytics\.com|googletagmanager\.com|googleadservices\.com|doubleclick\.net|clarity\.ms|\/g\/collect|\/collect/i.test(
+                        reqUrl
+                    );
+                if (
+                    !isTrackingUrl &&
+                    (resourceType === "media" || resourceType === "font" || resourceType === "image")
+                ) {
+                    await route.abort();
+                    return;
+                }
+
+                let allowed = hostnameCache.get(requestUrl.hostname);
+                if (allowed === undefined) {
+                    allowed = await isPublicHostname(requestUrl.hostname);
+                    hostnameCache.set(requestUrl.hostname, allowed);
+                }
 
                 if (allowed) {
                     await route.continue();
@@ -706,11 +731,11 @@ export async function POST(request: NextRequest) {
 
         await page.goto(parsedUrl.toString(), {
             waitUntil: "domcontentloaded",
-            timeout: 45000,
+            timeout: isServerless ? 20000 : 45000,
         });
 
         // Allow tracking scripts time to initialize.
-        await page.waitForTimeout(5000);
+        await page.waitForTimeout(isServerless ? 2200 : 5000);
 
         // Page View verification (first event in Event verification)
         const pageViewResult = {
@@ -1005,27 +1030,27 @@ export async function POST(request: NextRequest) {
                 }
             };
 
-            if (!productPageCheck.isProductPage && productPageCheck.firstCollectionHref) {
+            if (!productPageCheck.isProductPage && productPageCheck.firstCollectionHref && hasBudget(22000)) {
                 await page
                     .goto(productPageCheck.firstCollectionHref, {
                         waitUntil: "domcontentloaded",
-                        timeout: 25000,
+                        timeout: isServerless ? 12000 : 25000,
                     })
                     .catch(() => {});
-                await page.waitForLoadState("load", { timeout: 8000 }).catch(() => {});
-                await page.waitForTimeout(3000).catch(() => {});
+                await page.waitForLoadState("load", { timeout: isServerless ? 4000 : 8000 }).catch(() => {});
+                await page.waitForTimeout(isServerless ? 1200 : 3000).catch(() => {});
             }
 
-            if (!productPageCheck.isProductPage && productPageCheck.firstProductHref) {
+            if (!productPageCheck.isProductPage && productPageCheck.firstProductHref && hasBudget(14000)) {
                 const preProductReqIndex = networkRequests.length;
                 await page
                     .goto(productPageCheck.firstProductHref, {
                         waitUntil: "domcontentloaded",
-                        timeout: 30000,
+                        timeout: isServerless ? 15000 : 30000,
                     })
                     .catch(() => {});
-                await page.waitForLoadState("load", { timeout: 10000 }).catch(() => {});
-                await page.waitForTimeout(5000).catch(() => {});
+                await page.waitForLoadState("load", { timeout: isServerless ? 5000 : 10000 }).catch(() => {});
+                await page.waitForTimeout(isServerless ? 2000 : 5000).catch(() => {});
 
                 const productReqs = networkRequests.slice(preProductReqIndex);
                 const productDl = await readDataLayerEvents(0);
@@ -1929,7 +1954,7 @@ export async function POST(request: NextRequest) {
                         }
                     }
                     // Wait for product page / theme state to update after variant selection
-                    await page.waitForTimeout(2000).catch(() => { });
+                    await page.waitForTimeout(isServerless ? 800 : 2000).catch(() => { });
                 }
 
                 // Step 2: Now inspect the Add to Cart button state
@@ -2169,7 +2194,7 @@ export async function POST(request: NextRequest) {
                         addToCartResult.tested = true;
 
                         // Wait for cart interaction, AJAX response, and tracking requests to complete
-                        await page.waitForTimeout(5000).catch(() => { });
+                        await page.waitForTimeout(isServerless ? 2200 : 5000).catch(() => { });
 
                         // 3. Capture post-click dataLayer activity
                         const postClickDataLayer = await page.evaluate((baselineLength: number) => {
@@ -2364,10 +2389,10 @@ export async function POST(request: NextRequest) {
             // If the cart drawer does not expose Checkout, inspect the store's cart page.
             let checkoutButton = findCheckoutButton;
             let inspection = await checkoutButton();
-            if (!inspection.found && !/\/cart(?:\/|\?|$)/i.test(new URL(page.url()).pathname)) {
+            if (!inspection.found && !/\/cart(?:\/|\?|$)/i.test(new URL(page.url()).pathname) && hasBudget(10000)) {
                 const cartUrl = new URL("/cart", parsedUrl.origin).toString();
-                await page.goto(cartUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
-                await page.waitForTimeout(2500).catch(() => { });
+                await page.goto(cartUrl, { waitUntil: "domcontentloaded", timeout: isServerless ? 12000 : 30000 }).catch(() => { });
+                await page.waitForTimeout(isServerless ? 1200 : 2500).catch(() => { });
                 inspection = await checkoutButton();
             }
 
@@ -2438,8 +2463,8 @@ export async function POST(request: NextRequest) {
 
                 if (beginCheckoutResult.clicked) {
                     beginCheckoutResult.tested = true;
-                    await page.waitForLoadState("load", { timeout: 8000 }).catch(() => { });
-                    await page.waitForTimeout(5000).catch(() => { });
+                    await page.waitForLoadState("load", { timeout: isServerless ? 4000 : 8000 }).catch(() => { });
+                    await page.waitForTimeout(isServerless ? 2200 : 5000).catch(() => { });
 
                     const readCheckoutEvents = async () => {
                         const navigated = page.url() !== preCheckoutUrl;
