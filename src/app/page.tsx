@@ -2,9 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
-type JsonObject = Record<string, any>;
-
-const EMPTY_AUDIT: JsonObject = {};
+type JsonObject = Record<string, unknown>;
 
 function objectValue(value: unknown): JsonObject {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -326,7 +324,7 @@ function InteractionCard({
             </span>
           </div>
           <p className="mt-2 text-[10px] leading-[1.6] text-muted-foreground">
-            {interaction.verificationDetails || "No verification details available."}
+            {String(interaction.verificationDetails || "No verification details available.")}
           </p>
         </div>
       </div>
@@ -750,10 +748,12 @@ export default function Home() {
 
   const eventRows = useMemo(() => {
     const rows: EventRow[] = [];
-    const allEvents = Array.isArray(tracking.allEvents) ? tracking.allEvents : null;
+    const t = objectValue(audit?.tracking);
+    const allEvents = Array.isArray(t.allEvents) ? t.allEvents : null;
 
     if (allEvents && allEvents.length > 0) {
-      allEvents.forEach((ev: JsonObject) => {
+      allEvents.forEach((rawEv) => {
+        const ev = objectValue(rawEv);
         const ts = typeof ev.timestamp === "number" && Number.isFinite(ev.timestamp) ? ev.timestamp : 0;
         const formattedTime = ts
           ? new Date(ts).toLocaleTimeString([], {
@@ -779,7 +779,8 @@ export default function Home() {
 
     const addEvents = (fallbackPlatform: string, source: JsonObject) => {
       const events = Array.isArray(source.events) ? source.events : [];
-      events.forEach((ev: JsonObject) => {
+      events.forEach((rawEv) => {
+        const ev = objectValue(rawEv);
         const ts = typeof ev.timestamp === "number" && Number.isFinite(ev.timestamp) ? ev.timestamp : 0;
         const formattedTime = ts
           ? new Date(ts).toLocaleTimeString([], {
@@ -800,10 +801,12 @@ export default function Home() {
       });
     };
 
-    addEvents("Google Analytics 4", ga4);
-    addEvents("Google Ads", ads);
-    addEvents("Meta Pixel", meta);
-    otherDestinations.forEach((destination: JsonObject, index: number) => {
+    addEvents("Google Analytics 4", objectValue(t.ga4));
+    addEvents("Google Ads", objectValue(t.googleAds));
+    addEvents("Meta Pixel", objectValue(t.meta));
+    const otherDests = Array.isArray(t.otherDestinations) ? t.otherDestinations : [];
+    otherDests.forEach((rawDest, index: number) => {
+      const destination = objectValue(rawDest);
       const fallbackName = String(destination.platform || `Custom destination ${index + 1}`);
       addEvents(fallbackName, destination);
     });
@@ -812,16 +815,17 @@ export default function Home() {
     return rows;
   }, [audit]);
 
-  const allEventSummaries = Array.isArray(tracking.eventSummary)
-    ? (tracking.eventSummary as Array<{
-        eventName: string;
-        count: number;
-        platforms: string[];
-        pages: string[];
-      }>)
-    : [];
-
   const eventsByPlatform = useMemo<PlatformEventGroup[]>(() => {
+    const t = objectValue(audit?.tracking);
+    const allEventSummaries = Array.isArray(t.eventSummary)
+      ? (t.eventSummary as Array<{
+          eventName: string;
+          count: number;
+          platforms: string[];
+          pages: string[];
+        }>)
+      : [];
+
     const platformMap = new Map<
       string,
       {
@@ -869,17 +873,17 @@ export default function Home() {
         pages: Array.from(info.pages),
       })),
     }));
-  }, [eventRows, allEventSummaries]);
+  }, [eventRows, audit]);
 
   const totalEvents =
     eventRows.length > 0
       ? eventRows.length
-      : numberValue(ga4.requests?.total) +
-        numberValue(ads.requests?.total) +
-        numberValue(meta.requests?.total) +
+      : numberValue(objectValue(ga4.requests).total) +
+        numberValue(objectValue(ads.requests).total) +
+        numberValue(objectValue(meta.requests).total) +
         otherDestinations.reduce(
-          (sum: number, destination: JsonObject) =>
-            sum + numberValue(objectValue(destination.requests).total),
+          (sum: number, rawDestination) =>
+            sum + numberValue(objectValue(objectValue(rawDestination).requests).total),
           0,
         );
 
@@ -1082,12 +1086,12 @@ export default function Home() {
                   A clear read on what your storefront is sending out.
                 </p>
               </div>
-              {audit?.auditedAt && (
+              {Boolean(audit?.auditedAt) && (
                 <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                   <ClockIcon className="size-3.5" />
                   <span>
                     Last audit ·{" "}
-                    {new Date(String(audit.auditedAt)).toLocaleString([], {
+                    {new Date(String(audit?.auditedAt)).toLocaleString([], {
                       month: "short",
                       day: "numeric",
                       year: "numeric",
@@ -1497,7 +1501,7 @@ export default function Home() {
                       <article className="rounded-xl border border-border bg-card p-4 shadow-tile">
                         <span className="text-[11px] font-medium text-muted-foreground">Unclassified requests</span>
                         <strong className="mt-2 block font-mono text-2xl font-semibold">
-                          {numberValue(objectValue(audit.diagnostics).unclassifiedDestinationRequests?.total)}
+                          {numberValue(objectValue(objectValue(audit.diagnostics).unclassifiedDestinationRequests).total)}
                         </strong>
                       </article>
                       <article className="rounded-xl border border-border bg-card p-4 shadow-tile">

@@ -2140,7 +2140,6 @@ export async function POST(request: NextRequest) {
 
                     // 1. Capture reliable pre-click baseline
                     const preClickRequestIndex = networkRequests.length;
-                    const preClickTimestamp = Date.now();
                     const preClickDataLayer = await page.evaluate(() => {
                         const w = window as Window & { dataLayer?: unknown[] };
                         const layer = Array.isArray(w.dataLayer) ? w.dataLayer : [];
@@ -2387,7 +2386,7 @@ export async function POST(request: NextRequest) {
             });
 
             // If the cart drawer does not expose Checkout, inspect the store's cart page.
-            let checkoutButton = findCheckoutButton;
+            const checkoutButton = findCheckoutButton;
             let inspection = await checkoutButton();
             if (!inspection.found && !/\/cart(?:\/|\?|$)/i.test(new URL(page.url()).pathname) && hasBudget(10000)) {
                 const cartUrl = new URL("/cart", parsedUrl.origin).toString();
