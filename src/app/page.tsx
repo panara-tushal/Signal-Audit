@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 type JsonObject = Record<string, unknown>;
 
@@ -532,6 +532,130 @@ function EventsTable({ rows }: { rows: EventRow[] }) {
   );
 }
 
+function buildRecorderScript(): string {
+  const code = `(function(){
+if(window.__saRecorder){var p=document.getElementById("__sa_panel");if(p)p.style.display="block";return;}
+window.__saRecorder=true;
+var reqs=[],dlEvents=[],dlCount=0,errs=[];
+var seenPerf={};
+var isTrack=function(u){return /facebook\\.com\\/tr|google-analytics\\.com|googletagmanager\\.com|googleadservices\\.com|doubleclick\\.net|clarity\\.ms|\\/(g\\/)?collect|tiktok|pinterest|snapchat/i.test(u||"");};
+var addReq=function(u,m,pd,st,ok){
+  if(!u||typeof u!=="string")return;
+  reqs.push({url:u,method:m||"GET",postData:pd||undefined,status:st||200,ok:ok!==false,timestamp:Date.now(),page:location.pathname||"/"});
+  upd();
+};
+var readDlItem=function(item){
+  if(!item||typeof item!=="object")return;
+  if(item[0]==="event"&&typeof item[1]==="string")dlEvents.push(item[1]);
+  else if(typeof item.event==="string")dlEvents.push(item.event);
+};
+var wrapDl=function(){
+  var dl=window.dataLayer;
+  if(Array.isArray(dl)&&!dl.__saWrapped){
+    dl.__saWrapped=true;
+    dlCount=dl.length;
+    for(var i=0;i<dl.length;i++)readDlItem(dl[i]);
+    var origPush=dl.push;
+    dl.push=function(){
+      for(var j=0;j<arguments.length;j++){readDlItem(arguments[j]);dlCount++;}
+      upd();
+      return origPush.apply(this,arguments);
+    };
+  }
+};
+wrapDl();
+var dlTimer=setInterval(wrapDl,500);
+try{
+  var perfEntries=performance.getEntriesByType("resource")||[];
+  for(var k=0;k<perfEntries.length;k++){
+    var pe=perfEntries[k];
+    if(pe&&pe.name&&isTrack(pe.name)&&!seenPerf[pe.name+"|"+Math.round(pe.startTime)]){
+      seenPerf[pe.name+"|"+Math.round(pe.startTime)]=1;
+      addReq(pe.name,"GET",undefined,200,true);
+    }
+  }
+  if(typeof PerformanceObserver!=="undefined"){
+    var po=new PerformanceObserver(function(list){
+      var entries=list.getEntries();
+      for(var m=0;m<entries.length;m++){
+        var en=entries[m];
+        if(en&&en.name&&isTrack(en.name)&&!seenPerf[en.name+"|"+Math.round(en.startTime)]){
+          seenPerf[en.name+"|"+Math.round(en.startTime)]=1;
+          addReq(en.name,"GET",undefined,200,true);
+        }
+      }
+    });
+    po.observe({type:"resource",buffered:true});
+  }
+}catch(e){}
+var origFetch=window.fetch;
+if(typeof origFetch==="function"){
+  window.fetch=function(input,init){
+    var u=typeof input==="string"?input:(input&&input.url)||"";
+    var m=(init&&init.method)||(input&&input.method)||"GET";
+    var pd=undefined;
+    try{
+      if(init&&init.body!=null){
+        if(typeof init.body==="string")pd=init.body;
+        else if(init.body instanceof URLSearchParams)pd=init.body.toString();
+      }
+    }catch(e){}
+    return origFetch.apply(this,arguments).then(function(res){
+      addReq(u,m,pd,res.status,res.ok);
+      return res;
+    });
+  };
+}
+var origOpen=XMLHttpRequest.prototype.open;
+var origSend=XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.open=function(m,u){this.__saM=m;this.__saU=u;return origOpen.apply(this,arguments);};
+XMLHttpRequest.prototype.send=function(b){
+  var x=this,pd=typeof b==="string"?b:undefined;
+  x.addEventListener("loadend",function(){addReq(x.__saU,x.__saM||"GET",pd,x.status||200,x.status>=200&&x.status<400);});
+  return origSend.apply(this,arguments);
+};
+if(navigator.sendBeacon){
+  var origBeacon=navigator.sendBeacon.bind(navigator);
+  navigator.sendBeacon=function(u,d){
+    var pd=typeof d==="string"?d:(d instanceof URLSearchParams?d.toString():undefined);
+    addReq(u,"POST",pd,200,true);
+    return origBeacon(u,d);
+  };
+}
+window.addEventListener("error",function(ev){if(errs.length<30&&ev&&ev.message)errs.push(String(ev.message));});
+var box=document.createElement("div");
+box.id="__sa_panel";
+box.style.cssText="position:fixed;bottom:16px;right:16px;z-index:2147483647;background:#0c1912;color:#f4f7f5;border:1px solid #284b36;border-radius:14px;padding:12px 14px;font-family:system-ui,-apple-system,sans-serif;font-size:12px;box-shadow:0 12px 32px rgba(0,0,0,.35);min-width:250px;";
+box.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;"><strong style="font-size:12px;">Signal Audit · Recording</strong><button id="__sa_close" style="background:none;border:none;color:#9cb3a4;cursor:pointer;font-size:15px;line-height:1;">×</button></div><div id="__sa_stat" style="color:#9cb3a4;font-size:11px;margin-bottom:10px;">0 requests · 0 dataLayer events</div><div style="display:flex;gap:6px;"><button id="__sa_send" style="flex:1;background:#16a34a;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-weight:600;cursor:pointer;font-size:11px;">Finish &amp; Send</button><button id="__sa_copy" style="background:#172a1f;color:#e2ebe5;border:1px solid #284b36;border-radius:8px;padding:7px 10px;cursor:pointer;font-size:11px;">Copy JSON</button></div><div id="__sa_msg" style="margin-top:6px;font-size:10px;color:#86efac;"></div>';
+document.body.appendChild(box);
+function upd(){var s=document.getElementById("__sa_stat");if(s)s.textContent=reqs.length+" requests · "+dlEvents.length+" dataLayer events";}
+upd();
+var buildPayload=function(){
+  wrapDl();
+  var sc=[];
+  var scripts=document.scripts||[];
+  for(var i=0;i<scripts.length;i++){if(scripts[i].src)sc.push(scripts[i].src);}
+  return {url:location.href,requests:reqs,dataLayerEvents:dlEvents,dataLayerExists:Array.isArray(window.dataLayer),dataLayerCount:dlCount,scripts:sc,html:(document.documentElement.outerHTML||"").slice(0,120000),consoleErrors:errs};
+};
+document.getElementById("__sa_close").onclick=function(){box.style.display="none";};
+document.getElementById("__sa_copy").onclick=function(){
+  var j=JSON.stringify(buildPayload());
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(j).then(function(){document.getElementById("__sa_msg").textContent="Copied JSON! Paste in Signal Audit.";}).catch(function(){prompt("Copy Signal Audit JSON:",j);});}
+  else{prompt("Copy Signal Audit JSON:",j);}
+};
+document.getElementById("__sa_send").onclick=function(){
+  var payload=buildPayload();
+  var j=JSON.stringify(payload);
+  try{if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(j).catch(function(){});}catch(e){}
+  if(window.opener&&!window.opener.closed){
+    try{window.opener.postMessage({type:"SIGNAL_AUDIT_RECORDING",payload:payload},"*");document.getElementById("__sa_msg").textContent="Sent to Signal Audit! Return to the dashboard tab.";return;}catch(e){}
+  }
+  document.getElementById("__sa_msg").textContent="Copied JSON! Switch to Signal Audit and click Paste JSON.";
+};
+})();`;
+  return code.replace(/\n+/g, "");
+}
+
 export default function Home() {
   const [storeUrl, setStoreUrl] = useState("");
   const [audit, setAudit] = useState<JsonObject | null>(null);
@@ -547,6 +671,82 @@ export default function Home() {
     capturedEventsCount: number;
   } | null>(null);
   const [manualBusy, setManualBusy] = useState<"starting" | "finishing" | null>(null);
+  const [recorderStoreUrl, setRecorderStoreUrl] = useState<string | null>(null);
+  const [recorderCopied, setRecorderCopied] = useState(false);
+  const [recorderPasteOpen, setRecorderPasteOpen] = useState(false);
+  const [recorderPasteText, setRecorderPasteText] = useState("");
+
+  const recorderScript = useMemo(() => buildRecorderScript(), []);
+  const bookmarkletHref = useMemo(
+    () => `javascript:${encodeURIComponent(recorderScript)}`,
+    [recorderScript],
+  );
+
+  const safeParseJsonResponse = useCallback(async (response: Response): Promise<JsonObject> => {
+    const rawText = await response.text();
+    if (!rawText.trim()) {
+      throw new Error(`Server returned an empty response (HTTP ${response.status}).`);
+    }
+    try {
+      return objectValue(JSON.parse(rawText));
+    } catch {
+      throw new Error(
+        `Server returned an unexpected response (HTTP ${response.status}). Check server logs or try again.`,
+      );
+    }
+  }, []);
+
+  const ingestManualRecording = useCallback(
+    async (payload: JsonObject) => {
+      setError("");
+      setManualBusy("finishing");
+      try {
+        const response = await fetch("/api/manual-audit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "ingest",
+            ...payload,
+          }),
+        });
+        const result = await safeParseJsonResponse(response);
+        if (!response.ok || result.success === false) {
+          throw new Error(String(result.error || `Unable to process recorded events (${response.status})`));
+        }
+        setAudit(result);
+        setActiveTab("overview");
+        setRecorderStoreUrl(null);
+        setRecorderPasteOpen(false);
+        setRecorderPasteText("");
+      } catch (caught) {
+        setError(
+          caught instanceof Error
+            ? caught.message
+            : "Unable to process the recorded manual events.",
+        );
+      } finally {
+        setManualBusy(null);
+      }
+    },
+    [safeParseJsonResponse],
+  );
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        event.data &&
+        typeof event.data === "object" &&
+        (event.data as { type?: string }).type === "SIGNAL_AUDIT_RECORDING"
+      ) {
+        const payload = objectValue((event.data as { payload?: unknown }).payload);
+        if (payload.url) {
+          void ingestManualRecording(payload);
+        }
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [ingestManualRecording]);
 
   useEffect(() => {
     if (!manualSessionId) return;
@@ -600,20 +800,6 @@ export default function Home() {
     }
   }
 
-  async function safeParseJsonResponse(response: Response): Promise<JsonObject> {
-    const rawText = await response.text();
-    if (!rawText.trim()) {
-      throw new Error(`Server returned an empty response (HTTP ${response.status}).`);
-    }
-    try {
-      return objectValue(JSON.parse(rawText));
-    } catch {
-      throw new Error(
-        `Server returned an unexpected response (HTTP ${response.status}). Check server logs or try again.`,
-      );
-    }
-  }
-
   async function runAudit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -663,8 +849,19 @@ export default function Home() {
         body: JSON.stringify({ action: "start", url: normalizedUrl }),
       });
       const result = await safeParseJsonResponse(response);
-      if (!response.ok || result.success === false || !result.sessionId) {
+      if (!response.ok || result.success === false) {
         throw new Error(String(result.error || `Unable to start manual session (${response.status})`));
+      }
+
+      if (result.mode === "recorder") {
+        setRecorderStoreUrl(String(result.store || normalizedUrl));
+        setRecorderCopied(false);
+        setRecorderPasteOpen(false);
+        return;
+      }
+
+      if (!result.sessionId) {
+        throw new Error(`Unable to start manual session (${response.status})`);
       }
 
       setManualSessionId(String(result.sessionId));
@@ -1137,14 +1334,14 @@ export default function Home() {
                       placeholder="https://your-store.com"
                       value={storeUrl}
                       onChange={(event) => setStoreUrl(event.target.value)}
-                      disabled={loading || Boolean(manualBusy) || Boolean(manualSessionId)}
+                      disabled={loading || Boolean(manualBusy) || Boolean(manualSessionId) || Boolean(recorderStoreUrl)}
                       className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-feature-foreground outline-none placeholder:text-feature-muted"
                     />
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <button
                       type="submit"
-                      disabled={loading || Boolean(manualBusy) || Boolean(manualSessionId)}
+                      disabled={loading || Boolean(manualBusy) || Boolean(manualSessionId) || Boolean(recorderStoreUrl)}
                       className="inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary px-5 py-2 text-sm font-semibold text-primary-foreground shadow transition-colors hover:bg-primary/90 disabled:cursor-wait disabled:opacity-60"
                     >
                       {loading ? "Auditing…" : "Run audit"}
@@ -1153,7 +1350,7 @@ export default function Home() {
                     <button
                       type="button"
                       onClick={() => void startManualAudit()}
-                      disabled={loading || Boolean(manualBusy) || Boolean(manualSessionId)}
+                      disabled={loading || Boolean(manualBusy) || Boolean(manualSessionId) || Boolean(recorderStoreUrl)}
                       className="inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-feature-border bg-feature-input px-4 py-2 text-sm font-semibold text-feature-foreground transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {manualBusy === "starting" ? "Opening…" : "Manual test"}
@@ -1225,8 +1422,128 @@ export default function Home() {
               </section>
             )}
 
+            {/* Online Live Store Recorder Panel (Vercel / Remote) */}
+            {recorderStoreUrl && !manualSessionId && (
+              <section
+                className="mt-6 rounded-2xl border border-primary/30 bg-card p-5 shadow-tile sm:p-6"
+                aria-live="polite"
+              >
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-primary">
+                      <span className="size-2 animate-pulse rounded-full bg-primary" />
+                      Manual testing · Live Store Recorder
+                    </div>
+                    <h3 className="mt-1.5 text-base font-semibold text-foreground">
+                      Record manual events directly on your store
+                    </h3>
+                    <ol className="mt-2 space-y-1.5 text-xs text-muted-foreground">
+                      <li>
+                        <span className="font-semibold text-foreground">1. Save recorder (one-time):</span>{" "}
+                        Drag{" "}
+                        <a
+                          ref={(el) => {
+                            if (el) el.setAttribute("href", bookmarkletHref);
+                          }}
+                          onClick={(e) => e.preventDefault()}
+                          draggable
+                          className="inline-flex cursor-grab items-center rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary hover:bg-primary/20"
+                          title="Drag this button to your browser bookmarks bar"
+                        >
+                          Signal Audit Recorder
+                        </a>{" "}
+                        to your bookmarks bar (or copy the script for DevTools Console).
+                      </li>
+                      <li>
+                        <span className="font-semibold text-foreground">2. Open your store &amp; click the bookmarklet:</span>{" "}
+                        Browse, click buttons, and trigger custom events.
+                      </li>
+                      <li>
+                        <span className="font-semibold text-foreground">3. Click Finish &amp; Send:</span>{" "}
+                        On the floating widget in the bottom-right corner of the store, click{" "}
+                        <span className="font-semibold text-foreground">Finish &amp; Send</span> to view the full report here.
+                      </li>
+                    </ol>
+                    {recorderPasteOpen && (
+                      <div className="mt-3 rounded-xl border border-border bg-surface-soft p-3">
+                        <label htmlFor="recorder-json-input" className="block text-[11px] font-semibold text-foreground">
+                          Paste captured JSON from the recorder widget
+                        </label>
+                        <textarea
+                          id="recorder-json-input"
+                          rows={3}
+                          value={recorderPasteText}
+                          onChange={(e) => setRecorderPasteText(e.target.value)}
+                          placeholder='{"url":"https://...","requests":[...]}'
+                          className="mt-1.5 w-full rounded-lg border border-border bg-card p-2 font-mono text-[11px] text-foreground outline-none focus:border-primary"
+                        />
+                        <div className="mt-2 flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={manualBusy === "finishing" || !recorderPasteText.trim()}
+                            onClick={() => {
+                              try {
+                                const parsed = objectValue(JSON.parse(recorderPasteText));
+                                void ingestManualRecording(parsed);
+                              } catch {
+                                setError("Invalid recorder JSON. Click Copy JSON in the store widget and paste again.");
+                              }
+                            }}
+                            className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                          >
+                            {manualBusy === "finishing" ? "Loading…" : "Load events from JSON"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.open(recorderStoreUrl, "_blank");
+                      }}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow transition-colors hover:bg-primary/90"
+                    >
+                      Open store in new tab →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(recorderScript).then(() => {
+                          setRecorderCopied(true);
+                          setTimeout(() => setRecorderCopied(false), 2000);
+                        });
+                      }}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border border-border bg-card px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-soft"
+                    >
+                      {recorderCopied ? "Script copied!" : "Copy script"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRecorderPasteOpen((prev) => !prev)}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border border-border bg-card px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-soft"
+                    >
+                      Paste JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecorderStoreUrl(null);
+                        setRecorderPasteOpen(false);
+                        setRecorderPasteText("");
+                      }}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border border-border bg-card px-3.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-soft hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
             {/* Empty State */}
-            {!audit && !loading && !manualSessionId && (
+            {!audit && !loading && !manualSessionId && !recorderStoreUrl && (
               <section className="mt-6 flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card px-4 text-center shadow-tile">
                 <span className="flex size-12 items-center justify-center rounded-xl bg-surface-soft text-primary">
                   <ActivityIcon className="size-6" />

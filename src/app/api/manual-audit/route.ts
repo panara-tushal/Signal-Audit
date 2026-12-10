@@ -111,18 +111,95 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
     try {
-        if (process.env.VERCEL === "1" || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME)) {
-            return NextResponse.json(
-                {
-                    success: false,
-                    error: "Manual test opens a live desktop browser window and is only supported when running locally (npm run dev). Use Run audit on Vercel.",
-                },
-                { status: 400 }
-            );
-        }
-
         const body = await request.json();
         const action = String(body.action || "start");
+
+        if (action === "ingest") {
+            const rawUrl = body.url;
+            if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+                return NextResponse.json(
+                    { error: "Please provide a store URL." },
+                    { status: 400 }
+                );
+            }
+
+            let parsedUrl: URL;
+            try {
+                const inputUrl = rawUrl.trim();
+                parsedUrl = new URL(
+                    /^https?:\/\//i.test(inputUrl) ? inputUrl : `https://${inputUrl}`
+                );
+            } catch {
+                return NextResponse.json(
+                    { error: "Invalid store URL." },
+                    { status: 400 }
+                );
+            }
+
+            if (
+                !["http:", "https:"].includes(parsedUrl.protocol) ||
+                !parsedUrl.hostname.includes(".") ||
+                !(await isPublicHostname(parsedUrl.hostname))
+            ) {
+                return NextResponse.json(
+                    { error: "Please provide a valid public website URL." },
+                    { status: 400 }
+                );
+            }
+
+            const rawRequests = Array.isArray(body.requests) ? body.requests : [];
+            const networkRequests: RequestRecord[] = rawRequests
+                .filter((r: unknown): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+                .slice(0, 4000)
+                .map((r: Record<string, unknown>) => ({
+                    url: String(r.url || ""),
+                    method: String(r.method || "GET"),
+                    postData: typeof r.postData === "string" ? r.postData : undefined,
+                    status: typeof r.status === "number" ? r.status : 200,
+                    ok: typeof r.ok === "boolean" ? r.ok : true,
+                    timestamp: typeof r.timestamp === "number" ? r.timestamp : Date.now(),
+                    page: typeof r.page === "string" ? r.page : "/",
+                }))
+                .filter((r: RequestRecord) => Boolean(r.url));
+
+            const rawDlEvents: unknown[] = Array.isArray(body.dataLayerEvents)
+                ? body.dataLayerEvents
+                : [];
+            const dataLayerEvents = unique<string>(
+                rawDlEvents.filter(
+                    (v): v is string => typeof v === "string" && Boolean(v.trim())
+                )
+            );
+            const rawScripts: unknown[] = Array.isArray(body.scripts) ? body.scripts : [];
+            const scriptSources = unique<string>(
+                rawScripts.filter(
+                    (v): v is string => typeof v === "string" && Boolean(v.trim())
+                )
+            );
+            const consoleErrors = (Array.isArray(body.consoleErrors) ? body.consoleErrors : [])
+                .filter((v: unknown): v is string => typeof v === "string")
+                .slice(0, 30);
+            const html = typeof body.html === "string" ? body.html.slice(0, 200000) : "";
+            const dlCount =
+                typeof body.dataLayerCount === "number"
+                    ? body.dataLayerCount
+                    : dataLayerEvents.length;
+
+            const payload = buildAuditResponsePayload({
+                storeUrl: parsedUrl.toString(),
+                html,
+                scriptSources,
+                networkRequests,
+                dataLayer: {
+                    exists: Boolean(body.dataLayerExists) || dataLayerEvents.length > 0,
+                    eventCount: dlCount,
+                    events: dataLayerEvents,
+                },
+                consoleErrors,
+            });
+
+            return NextResponse.json(payload);
+        }
 
         if (action === "start") {
             const storeUrl = body.url;
@@ -155,6 +232,14 @@ export async function POST(request: NextRequest) {
                     { error: "Please provide a valid public website URL." },
                     { status: 400 }
                 );
+            }
+
+            if (process.env.VERCEL === "1" || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME)) {
+                return NextResponse.json({
+                    success: true,
+                    mode: "recorder",
+                    store: parsedUrl.toString(),
+                });
             }
 
             const { chromium } = await import("playwright");
