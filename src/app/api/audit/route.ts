@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Browser, Request as PlaywrightRequest } from "playwright";
 import { isIP } from "node:net";
 import { lookup } from "node:dns/promises";
+import { extractEventParameters } from "@/lib/tracking-audit";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -2939,6 +2940,7 @@ export async function POST(request: NextRequest) {
                 method: ev.method,
                 responseStatus: ev.responseStatus,
                 responseSuccessful: ev.responseSuccessful,
+                parameters: extractEventParameters(ev.requestRecord, ev.eventName),
             }));
         });
 

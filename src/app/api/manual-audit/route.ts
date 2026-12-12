@@ -237,7 +237,7 @@ export async function POST(request: NextRequest) {
             if (process.env.VERCEL === "1" || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME)) {
                 return NextResponse.json({
                     success: true,
-                    mode: "recorder",
+                    mode: "extension",
                     store: parsedUrl.toString(),
                 });
             }

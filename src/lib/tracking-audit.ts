@@ -186,6 +186,131 @@ export function getGa4Parameters(record: RequestRecord) {
     };
 }
 
+export function extractEventParameters(
+    record: RequestRecord,
+    eventName?: string
+): Record<string, string> {
+    const params: Record<string, string> = {};
+    const items: string[] = [];
+
+    const mapKey = (rawKey: string): string | null => {
+        const k = rawKey.trim();
+        if (!k) return null;
+        if (k === "dl") return "page_location";
+        if (k === "dt") return "page_title";
+        if (k === "dr" || k === "rl") return "page_referrer";
+        if (k === "cu") return "currency";
+        if (k === "tt" || k === "tr") return "value";
+        if (k.startsWith("ep.")) return k.slice(3);
+        if (k.startsWith("epn.")) return k.slice(4);
+        const cdMatch = k.match(/^cd\[(.+)\]$/);
+        if (cdMatch) return cdMatch[1];
+        if (/^pr\d+$/.test(k)) return "__item__";
+        // Only allow explicit readable event-level keys if present in JSON bodies
+        if (
+            [
+                "page_location",
+                "page_title",
+                "page_referrer",
+                "currency",
+                "value",
+                "transaction_id",
+                "content_ids",
+                "content_name",
+                "content_type",
+                "content_category",
+                "num_items",
+                "search_string",
+                "item_id",
+                "item_name",
+                "item_category",
+                "item_brand",
+                "price",
+                "quantity",
+            ].includes(k)
+        ) {
+            return k;
+        }
+        return null;
+    };
+
+    const setParam = (rawKey: string, value: string) => {
+        const mapped = mapKey(rawKey);
+        const v = value.trim();
+        if (!mapped || !v) return;
+        if (mapped === "__item__") {
+            const itemObj: Record<string, string> = {};
+            for (const part of v.split("~")) {
+                if (part.startsWith("id")) itemObj.item_id = part.slice(2);
+                else if (part.startsWith("nm")) itemObj.item_name = part.slice(2);
+                else if (part.startsWith("pr")) itemObj.price = part.slice(2);
+                else if (part.startsWith("qt")) itemObj.quantity = part.slice(2);
+                else if (part.startsWith("br")) itemObj.item_brand = part.slice(2);
+                else if (part.startsWith("ca")) itemObj.item_category = part.slice(2);
+                else if (part.startsWith("va")) itemObj.item_variant = part.slice(2);
+            }
+            if (Object.keys(itemObj).length > 0) {
+                items.push(JSON.stringify(itemObj));
+            }
+            return;
+        }
+        params[mapped] = v.length > 220 ? `${v.slice(0, 217)}...` : v;
+    };
+
+    try {
+        const u = new URL(record.url);
+        u.searchParams.forEach((v, k) => setParam(k, v));
+    } catch {}
+
+    if (record.postData) {
+        const body = record.postData;
+        if (body.includes("Content-Disposition: form-data")) {
+            const parts = body.split(/--[A-Za-z0-9_.-]+/);
+            for (const part of parts) {
+                const match = part.match(/name="([^"]+)"\r?\n\r?\n([\s\S]*?)\r?\n?$/);
+                if (match && match[1]) {
+                    setParam(match[1], match[2]);
+                }
+            }
+        } else {
+            const lines = body.split(/\r?\n/).filter((l) => l.trim().length > 0);
+            for (const line of lines) {
+                try {
+                    const lp = new URLSearchParams(line);
+                    const lineEn = lp.get("en");
+                    if (eventName && lineEn && lineEn !== eventName) continue;
+                    lp.forEach((v, k) => setParam(k, v));
+                } catch {}
+            }
+            try {
+                const parsed = JSON.parse(body);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    const obj = parsed as Record<string, unknown>;
+                    const nested = [obj, obj.params, obj.properties, obj.ecommerce];
+                    for (const source of nested) {
+                        if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+                        for (const [k, v] of Object.entries(source as Record<string, unknown>)) {
+                            if (k === "event" || k === "gtm.uniqueEventId") continue;
+                            if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+                                params[k] = String(v).slice(0, 220);
+                            } else if (Array.isArray(v) && k === "items") {
+                                params.items = JSON.stringify(v).slice(0, 220);
+                            }
+                        }
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    if (items.length > 0 && !params.items) {
+        const joined = `[${items.join(", ")}]`;
+        params.items = joined.length > 260 ? `${joined.slice(0, 257)}...` : joined;
+    }
+
+    return params;
+}
+
 export function extractMatchingEventsFromRecord(
     record: RequestRecord,
     matcher: (name: string | null | undefined) => boolean
@@ -853,6 +978,7 @@ export function buildAuditResponsePayload(params: {
             method: ev.method,
             responseStatus: ev.responseStatus,
             responseSuccessful: ev.responseSuccessful,
+            parameters: extractEventParameters(ev.requestRecord, ev.eventName),
         }));
     });
 
